@@ -7,7 +7,7 @@
 #
 # | model | prior | column position encoding |
 # |---|---|---|
-# | course | random tables | no |
+# | tabular_no_position | random tables | no |
 # | tabular | random tables | yes |
 # | gp | GP curves | yes |
 # | gp_shift | GP curves + time shifts | yes |
@@ -42,7 +42,7 @@ BATCH = 32        # tables per step
 STEPS = 3000
 SEEDS = [0, 1, 2]
 SHIFTS = [0.0, 0.05, 0.10, 0.15, 0.20, 0.25]
-CONFIGS = {'course': ('tabular', False), 'tabular': ('tabular', True),
+CONFIGS = {'tabular_no_position': ('tabular', False), 'tabular': ('tabular', True),
            'gp': ('gp', True), 'gp_shift': ('gp_shift', True)}
 print(torch.__version__, [torch.cuda.get_device_name(d) for d in DEVICES if d != 'cpu'])
 # %% [markdown]
@@ -204,7 +204,7 @@ def train(name, seed, device, steps=STEPS):
         losses.append(loss.detach())
     losses = torch.stack(losses).cpu().numpy()
     sec = time.time() - t0
-    print(f'{name:9s} seed {seed} | loss {losses[:100].mean():.3f} -> {losses[-200:].mean():.3f} | {sec:.0f}s', flush=True)
+    print(f'{name:19s} seed {seed} | loss {losses[:100].mean():.3f} -> {losses[-200:].mean():.3f} | {sec:.0f}s', flush=True)
     return model.eval(), losses, sec
 
 # quick check that every config trains before the long run
@@ -351,7 +351,7 @@ def report(label, diff):
 tests = []
 for metric, table in [('acc', acc), ('auc', auc)]:
     at = lambda s: table.xs(s, level='shift')
-    tests.append(report(f'{metric} position encoding alone, tabular - course, no shift', at(0.0)['tabular'] - at(0.0)['course']))
+    tests.append(report(f'{metric} position encoding alone, tabular - tabular_no_position, no shift', at(0.0)['tabular'] - at(0.0)['tabular_no_position']))
     tests.append(report(f'{metric} H1 gp - tabular, no shift', at(0.0)['gp'] - at(0.0)['tabular']))
     gain = {s: at(s)['gp_shift'] - at(s)['gp'] for s in SHIFTS}
     tests.append(report(f'{metric} cost of shifts, gp_shift - gp, no shift', gain[0.0]))
@@ -363,7 +363,7 @@ by_seed = res[res['shift'] == 0.25].groupby(['model', 'seed'])['acc'].mean().uns
 print((by_seed.loc['gp_shift'] - by_seed.loc['gp']).round(3).to_string())
 
 fig, axes = plt.subplots(1, 2, figsize=(13, 4.5))
-colors = {'course': '0.7', 'tabular': '0.35', 'gp': 'royalblue', 'gp_shift': 'crimson', 'forest': 'seagreen'}
+colors = {'tabular_no_position': '0.7', 'tabular': '0.35', 'gp': 'royalblue', 'gp_shift': 'crimson', 'forest': 'seagreen'}
 mean = acc.groupby('shift').mean()
 for name, color in colors.items():
     axes[0].plot([100 * s for s in SHIFTS], mean[name], marker='o', color=color, label=name, ls='--' if name == 'forest' else '-')
