@@ -1,126 +1,81 @@
-# Late signals: what happens when nanoTabPFN's synthetic world runs late?
+# Late signals
 
-TabPFN never trains on real tables. It trains on an imaginary world, the **prior**, and can only learn what that world contains. I built a world of smooth curves, where some signals arrive early or late.
+nanoTabPFN, trained on a new prior for time series.
 
-**Result:** on 16 real time series datasets, this prior reaches 85.4% mean accuracy, against 75.5% for the official Prior Labs prior given the same amount and format of training data. A control shows that the late signals matter beyond making training harder. The model did not do it by learning the order of time, which surprised me.
+## Why change the prior?
 
-![Accuracy of each model as real signals are shifted](results.png)
+TabPFN never sees real data during training. It learns from synthetic tables, drawn from a **prior**. What the prior leaves out, the model never learns.
 
-## The idea in one minute
+In the [official nanoTabPFN prior](https://docs.priorlabs.ai/cookbook/pretrain_nanotabpfn), every column is random and independent. In a time series, each column is a moment, and close moments look alike. The same event can also come a little early or late.
 
-Two identical heartbeats can start at slightly different moments. In a table where each column is one instant, the same peak then lands in different columns.
+## What I changed
 
-I trained the same small model (about 0.64M parameters) in different synthetic worlds:
+Only the prior. The model (0.64M parameters), the number of steps and the number of tables stay the same.
 
-| Model | Synthetic world it was trained in |
+| Model | Training data |
 |---|---|
-| `official` (baseline) | The random-network prior of the [Prior Labs cookbook](https://docs.priorlabs.ai/cookbook/pretrain_nanotabpfn) |
-| `gp` | Smooth random curves from Gaussian processes. Each class has its own typical curve |
-| `gp_shift` | Same as `gp`, but each curve arrives up to 30% early or late |
-| `gp_hard` (control) | Same as `gp`, no shifts, but the two classes are closer together, so the task is as hard as `gp_shift` |
-| `tabular` | My own random tables, where columns are related to each other |
-
-**A fair comparison.** All five get the same model, 3,000 steps, 96,000 synthetic tables, 128 rows, 8 to 32 columns and 2 classes. Only the content of the tables changes.
-
-Two extra references:
-- `course_exact`: the large model of the [DeepLearning.AI notebook](https://docs.priorlabs.ai/cookbook/pretrain_nanotabpfn_teaching), with its own 2-column prior and settings. This is not an equal comparison, because it never saw more than 2 columns.
-- `official_no_pos` and `tabular_no_position`: the same models without column position encoding, as in the original architecture.
+| `official` | The official prior: independent columns |
+| `gp` | Smooth curves from a Gaussian process, one typical curve per class |
+| `gp_shift` | The same curves, each moved up to 30% early or late |
 
 ## Results
 
-### Mean accuracy on 16 UCR datasets (%)
+Mean accuracy on 16 real time series datasets (UCR), 3 seeds per model:
 
-| Maximum shift | course_exact | official | tabular | gp | gp_hard | **gp_shift** | random forest |
-|---|---|---|---|---|---|---|---|
-| 0% | 61.1 | 75.5 | 81.5 | 80.8 | 79.1 | **85.4** | 82.9 |
-| 5% | 57.9 | 70.5 | 74.1 | 74.6 | 73.2 | **79.0** | 76.4 |
-| 10% | 55.4 | 63.7 | 66.7 | 66.6 | 66.4 | **72.6** | 71.6 |
-| 15% | 53.4 | 60.7 | 63.3 | 62.7 | 62.2 | **69.6** | 67.8 |
-| 20% | 52.9 | 59.9 | 61.5 | 60.6 | 59.9 | **67.7** | 67.0 |
-| 25% | 52.4 | 58.5 | 59.9 | 58.6 | 58.2 | **65.7** | 65.4 |
+| `official` | `gp` | `gp_shift` |
+|---|---|---|
+| 75.5% | 80.8% | **85.4%** |
 
-### What the tests say
+`gp_shift` beats the official prior on 15 of the 16 datasets (p = 0.0002). It stays ahead when I delay the real signals on purpose:
 
-Accuracy is the main metric. Tests are two-sided Wilcoxon tests over 16 datasets, after averaging 3 training seeds.
+![Accuracy as the real signals are delayed](results.png)
 
-| Question | Difference | p | Answer |
-|---|---|---|---|
-| Does `gp_shift` beat the `official` prior? | +9.9 points, better on 15/16 | 0.0002 | Yes |
-| ...and without position encoding (`official_no_pos`, 77.4%)? | +8.0 points, 12/16 | 0.004 | Yes |
-| Does `gp` alone beat `official`? | +5.3 points, 14/16 | 0.002 | Yes |
-| Does `gp` alone beat my `tabular` prior? (**H1**) | -0.7 points, 5/16 | 0.23 | No |
-| Does `gp_shift` beat my `tabular` prior? | +3.9 points, 10/16 | 0.10 | Not shown with no added shift. Yes at 25% shift (+5.8, p = 0.0001) |
-| Do shifts help on the original series (`gp_shift` vs `gp`)? | +4.6 points, 12/16 | 0.005 | Yes |
-| Do shifts help beyond difficulty (`gp_shift` vs `gp_hard`)? | +6.3 points, 13/16 | 0.002 | Yes |
-| Does the gain over `gp` grow as signals get later? (**H2**) | +2.5 points, 9/16 | 0.27 | Not confirmed. In AUC, p = 0.03 |
-| Does `gp_shift` beat a random forest? | +2.5 points, 7/16 | 0.50 | No, they are tied |
+## Why does it work?
 
-H1 and H2 were my two starting hypotheses, and neither was confirmed on accuracy. I added the control and the official baselines after seeing the first results. In both cases, the rule for reading the result was written in the script before it ran.
+**The shift matters, not just the difficulty.** Shifted curves are harder to classify. To check that this is not the whole story, I trained `gp_hard`: no shift, but two classes that look more alike, so the task is equally hard. It reaches only 79.1%.
 
-![The control experiment](control.png)
+**The model learns to separate harder shapes.** With shifts, one class can take many forms, and a simple boundary is no longer enough. Below, both models see the same points:
 
-## How the prior shapes what the model learns
+![Same points, two priors](boundaries.png)
 
-- **Independent columns.** In the official prior, every column is drawn separately. Neighbouring instants of a real signal are strongly related, and the model never saw that. My `tabular` and `gp` worlds both have related columns, and both do better.
-- **Curves always on time.** In `gp`, the two classes differ only by their average curve. A nearly straight boundary can separate them.
-- **Late signals.** With shifts, one class takes many shapes. The model probably has to learn more flexible boundaries, and these also help on real data with no added shift.
+On synthetic tasks like this one (XOR of two curves), `gp` scores 54% and `gp_shift` 89%. When a nearly straight boundary is enough, they score the same (92%).
 
-These explanations fit the results, but I have not tested them directly.
-
-**It did not learn time.** I shuffled the time points, in the same way for every row, for the `tabular`, `gp`, `gp_hard` and `gp_shift` models. Accuracy changed by 0.3 points at most. They do not rely on the order of the columns.
+**It does not use the order of time.** If I shuffle the time points, the same way in every row, accuracy changes by 0.3 points at most. I did not expect that.
 
 ## Limits
 
-- The models are small and every series is reduced to 32 points. This is not a competitor to the real TabPFN or to dedicated time series methods.
-- The official prior is meant for ordinary tables, not for time series. I kept its way of generating data and changed only the format: 8 to 32 columns instead of 3, 128 rows instead of 50, and 2 classes instead of 2 or 3.
-- On ordinary tables the advantage disappears. `official` scores 94.2% on breast cancer against 93.1% for `gp_shift`, and 96.1% against 94.6% on one wine task. `gp_shift` is ahead on the other, 97.8% against 96.0%.
-- The results cover two-class problems only, with at most 100 training rows and 600 test rows per dataset.
-- The p-values are not corrected for multiple comparisons.
-- Shifts hurt on a few series. On TwoLeadECG, `gp_shift` scores 77.0% against 81.8% for `gp`.
+- Simple methods are close: 1-NN reaches 83.2%, a random forest 82.9% and logistic regression 82.5%. The lead of `gp_shift` over them is not statistically significant.
+- Smooth curves alone are not the key. My own random tables with related columns (`tabular`) score 81.5%, about the same as `gp`.
+- I expected the gain from shifts to grow as signals get later. Accuracy does not clearly show it.
+- The GP curves are rescaled row by row, like the real series. The official tables are not, which may explain part of that gap.
+- On ordinary tables there is no clear gain: `gp_shift` beats `official` on one task out of three.
+- Tests cover two classes, 32 time points and at most 100 training rows. P-values are not corrected for multiple tests.
 
-## Run it
+## Reproduce
 
-Everything runs on free Kaggle GPUs. Synthetic data is generated on the fly and the real datasets download automatically. Choose *GPU T4 x2* and turn Internet on.
-
-| Step | File | Inputs to add on Kaggle | Time measured |
+| Step | File | Where | Time |
 |---|---|---|---|
-| 1. Main experiment | `late_signals.ipynb` | none | 54 min |
-| 2. Control | `control_hard_gp.py` | output of step 1 | 20 min |
-| 3. Official baselines | `official_baselines.py` | outputs of steps 1 and 2 | 28 min |
+| 1. Train and evaluate | `late_signals.ipynb` | Kaggle, GPU T4 x2, Internet on | 54 min |
+| 2. Train `gp_hard` | `control_hard_gp.py` | Kaggle, add the output of step 1 | 20 min |
+| 3. Train `official` | `official_baselines.py` | Kaggle, add the outputs of steps 1 and 2 | 28 min |
+| 4. Draw the boundaries | `boundaries.py` | Laptop, no GPU | 7 min |
 
-One model trains in about 8 minutes on a single T4. For a quick try, set `SEEDS = [0]` in the notebook.
+For a quick try, set `SEEDS = [0]` in the notebook.
 
-To redraw the figures, run `python make_figure.py`.
-
-## Use the trained weights
-
-All 24 trained models are in [`weights/`](weights), as `<model>_seed<0|1|2>.pt`. After running the cells that define `NanoTabPFN`, `resample` and `predict`:
+## Use the weights
 
 ```python
-saved = torch.load('weights/gp_shift_seed0.pt', map_location='cpu')
-model = NanoTabPFN(**saved['config']).eval()
-model.load_state_dict(saved['state_dict'])
+from boundaries import load, predict
 
-# x_train, x_test: one series per row. y_train: 0 or 1
-proba = predict(model, resample(x_train), y_train, resample(x_test))
+model = load('gp_shift', seed=0)
+proba = predict(model, x_train, y_train, x_test)
 ```
 
-## Files
-
-| File | Content |
-|---|---|
-| `late_signals.ipynb` | Main experiment (`late_signals.py` is the same code as text, `build.py` converts it) |
-| `control_hard_gp.py`, `official_baselines.py` | Control and official baselines |
-| `results_all.csv`, `results_tables_all.csv` | Every score on the real series and on the ordinary tables |
-| `make_figure.py`, `make_animations.py` | Code for the figures and the two animations |
-| `priors.png` | Examples from my synthetic worlds |
-
-`tabular_no_position` was called `course` in the first run. I renamed it because it uses my own random tables, not the course prior.
+One series per row, 32 points at most, labels 0 or 1. All 24 trained models are in `weights/`, and every score is in the CSV files.
 
 ## Credits
 
-- Model and training loop adapted from the [Prior Labs teaching cookbook](https://docs.priorlabs.ai/cookbook/pretrain_nanotabpfn_teaching) and [nanoTabPFN](https://github.com/automl/nanoTabPFN).
-- Official prior adapted from the Prior Labs [full pretraining cookbook](https://docs.priorlabs.ai/cookbook/pretrain_nanotabpfn).
-- GP kernel mixtures inspired by [CauKer](https://arxiv.org/abs/2508.02879). I did not use its causal graph.
-- Related, much larger work on synthetic priors for time series classification: [TimEE](https://arxiv.org/abs/2607.07500) and [A Causal DAG Prior](https://arxiv.org/abs/2606.21776).
-- Real data: [UCR archive](https://www.timeseriesclassification.com).
+- Model and training loop: [Prior Labs cookbook](https://docs.priorlabs.ai/cookbook/pretrain_nanotabpfn_teaching) and [nanoTabPFN](https://github.com/automl/nanoTabPFN)
+- GP curves inspired by [CauKer](https://arxiv.org/abs/2508.02879)
+- Related work: [TimEE](https://arxiv.org/abs/2607.07500), [A Causal DAG Prior](https://arxiv.org/abs/2606.21776)
+- Data: [UCR archive](https://www.timeseriesclassification.com)
